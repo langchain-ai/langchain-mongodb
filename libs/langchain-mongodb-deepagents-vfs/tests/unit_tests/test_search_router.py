@@ -175,6 +175,45 @@ class TestSearchRouterGrep:
         assert router.grep("a+").matches == []
         assert any("a.txt" in m["path"] for m in router.grep("aaa").matches)
 
+    def test_grep_no_match_in_populated_scope_is_empty_not_error(
+        self, mongo_collection, mock_embedder
+    ):
+        _seed(mongo_collection, [_make_doc("docs/a.txt", content="hello")])
+        router = SearchRouter(mongo_collection, mock_embedder, atlas_available=False)
+        result = router.grep("zzz", path="docs/")
+        assert result.error is None
+        assert result.matches == []
+
+    def test_grep_path_with_no_indexed_files_is_error(
+        self, mongo_collection, mock_embedder
+    ):
+        # GH #462: an empty scope must not look like a successful empty search.
+        _seed(mongo_collection, [_make_doc("docs/a.txt", content="hello")])
+        router = SearchRouter(mongo_collection, mock_embedder, atlas_available=False)
+        result = router.grep("hello", path="nope/")
+        assert result.matches is None
+        assert result.error is not None
+        assert "E5005" in result.error
+        assert "nope/" in result.error
+
+    def test_grep_glob_with_no_indexed_files_is_error(
+        self, mongo_collection, mock_embedder
+    ):
+        _seed(mongo_collection, [_make_doc("docs/a.txt", content="hello")])
+        router = SearchRouter(mongo_collection, mock_embedder, atlas_available=False)
+        result = router.grep("hello", path="docs/", glob="*.pdf")
+        assert result.matches is None
+        assert "E5005" in result.error
+
+    def test_grep_unscoped_on_empty_collection_is_empty_not_error(
+        self, mongo_collection, mock_embedder
+    ):
+        # No path/glob → nothing to be "missing"; searched everything, found nothing.
+        router = SearchRouter(mongo_collection, mock_embedder, atlas_available=False)
+        result = router.grep("hello")
+        assert result.error is None
+        assert result.matches == []
+
     def test_grep_deduplication(self, mongo_collection, mock_embedder):
         # Two chunks from the same file with same line_start → should be deduped
         _seed(
@@ -247,3 +286,65 @@ class TestGrepHybridPipelineShape:
         vector_top_k = stages["vector"][0]["$vectorSearch"]["limit"]
         fulltext_limit = next(s["$limit"] for s in stages["fulltext"] if "$limit" in s)
         assert fulltext_limit == vector_top_k
+
+
+@pytest.mark.unit
+class TestSearchRouterLeadingSlash:
+    """deepagents' file tools pass absolute paths ("/docs"); S3 keys are relative,
+    so ls/glob/grep must normalize the leading slash or they match nothing."""
+
+    def test_ls_tolerates_leading_slash(self, mongo_collection, mock_embedder):
+        _seed(mongo_collection, [_make_doc("docs/a.txt"), _make_doc("docs/b.txt")])
+        router = SearchRouter(mongo_collection, mock_embedder, atlas_available=False)
+        with_slash = [e["path"] for e in router.ls("/docs").entries]
+        without = [e["path"] for e in router.ls("docs").entries]
+        assert with_slash == without
+        assert with_slash  # empty before the fix
+
+    def test_glob_tolerates_leading_slash(self, mongo_collection, mock_embedder):
+        _seed(mongo_collection, [_make_doc("docs/a.pdf", filename="a.pdf")])
+        router = SearchRouter(mongo_collection, mock_embedder, atlas_available=False)
+        with_slash = [m["path"] for m in router.glob("*.pdf", path="/docs/").matches]
+        without = [m["path"] for m in router.glob("*.pdf", path="docs/").matches]
+        assert with_slash == without == ["docs/a.pdf"]
+
+    def test_grep_tolerates_leading_slash(self, mongo_collection, mock_embedder):
+        _seed(
+            mongo_collection,
+            [_make_doc("docs/api.txt", content="authentication flow diagram")],
+        )
+        router = SearchRouter(mongo_collection, mock_embedder, atlas_available=False)
+        with_slash = [
+            m["path"] for m in router.grep("authentication", path="/docs").matches
+        ]
+        without = [
+            m["path"] for m in router.grep("authentication", path="docs").matches
+        ]
+        assert with_slash == without
+        assert with_slash  # empty before the fix
+
+    def test_root_slash_is_the_whole_collection(self, mongo_collection, mock_embedder):
+        _seed(
+            mongo_collection,
+            [
+                _make_doc("docs/a.txt", content="alpha"),
+                _make_doc("b.txt", content="alpha"),
+            ],
+        )
+        router = SearchRouter(mongo_collection, mock_embedder, atlas_available=False)
+        assert router.ls("/").entries == router.ls("").entries
+        assert (
+            router.glob("**/*.txt", path="/").matches
+            == router.glob("**/*.txt", path="").matches
+        )
+        assert len(router.grep("alpha", path="/").matches) == 2
+
+    def test_repeated_leading_slashes_are_ignored(
+        self, mongo_collection, mock_embedder
+    ):
+        _seed(mongo_collection, [_make_doc("docs/a.txt", content="alpha")])
+        router = SearchRouter(mongo_collection, mock_embedder, atlas_available=False)
+        assert router.ls("//docs").entries == router.ls("docs").entries
+        assert router.grep("alpha", path="//docs").matches == (
+            router.grep("alpha", path="docs").matches
+        )
