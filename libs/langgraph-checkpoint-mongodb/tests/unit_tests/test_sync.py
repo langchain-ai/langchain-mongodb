@@ -339,3 +339,40 @@ def test_list_filter_normal_behavior(input_data: dict[str, Any]) -> None:
 
         saver.checkpoint_collection.drop()
         saver.writes_collection.drop()
+
+
+def test_pending_writes_follow_writes_sort_key(input_data: dict[str, Any]) -> None:
+    """Pending writes come back in `writes_sort_key` order, not insertion order."""
+    client: MongoClient = MongoClient(MONGODB_URI)
+    db = client[DB_NAME]
+    for clxn_name in db.list_collection_names():
+        db.drop_collection(clxn_name)
+    client.close()
+
+    with MongoDBSaver.from_conn_string(MONGODB_URI, DB_NAME, COLLECTION_NAME) as saver:
+        config = saver.put(
+            input_data["config_1"],
+            input_data["chkpnt_1"],
+            input_data["metadata_1"],
+            {},
+        )
+        # Stored out of order: by task path, then task id, then write index.
+        saver.put_writes(config, [("d", "c")], "task-a", "~__pregel_push, 2")
+        saver.put_writes(
+            config, [("d", "b1"), ("d", "b2")], "task-z", "~__pregel_push, 1"
+        )
+        saver.put_writes(config, [("d", "a")], "task-y", "~__pregel_push, 0")
+        saver.put_writes(config, [("d", "b0")], "task-b", "~__pregel_push, 1")
+
+        expected = [
+            ("task-y", "d", "a"),
+            ("task-b", "d", "b0"),
+            ("task-z", "d", "b1"),
+            ("task-z", "d", "b2"),
+            ("task-a", "d", "c"),
+        ]
+        checkpoint_tuple = saver.get_tuple(config)
+        assert checkpoint_tuple is not None
+        assert checkpoint_tuple.pending_writes == expected
+        listed = list(saver.list(config))
+        assert listed[0].pending_writes == expected
