@@ -59,7 +59,7 @@ dev = [
     # langchain-core>=1.4.0 and pytest-asyncio>=1.3.0, so our declared floors
     # for both were unreachable and never tested. Upper bound keeps the
     # protection against a minor release adding new required test methods.
-    "langchain-tests>=1.1.0,<1.2",
+    "langchain-tests>=1.1.0,<1.3",
     "pip>=25.0.1",
     # langchain-protocol (via langchain-core) uses PEP 728 TypedDict extra_items,
     # added in 4.13.0, but declares only >=4.7.0 — so our floor has to carry it.
