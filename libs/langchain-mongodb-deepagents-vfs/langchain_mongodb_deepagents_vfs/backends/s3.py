@@ -13,7 +13,7 @@ from langchain_mongodb_deepagents_vfs.backends.base import (
     DEFAULT_PREFIX,
     MAX_READ_BYTES,
     ObjectStoreBackend,
-    intersect_prefixes,
+    _intersect_prefixes,
     normalize_prefix,
 )
 from langchain_mongodb_deepagents_vfs.dtypes import (
@@ -235,7 +235,7 @@ class S3Backend(ObjectStoreBackend):
         return responses
 
     def list_keys(self, prefix: str = "") -> Iterator[tuple[str, str]]:
-        effective_prefix = intersect_prefixes(self._prefix, normalize_prefix(prefix))
+        effective_prefix = _intersect_prefixes(self._prefix, normalize_prefix(prefix))
         if effective_prefix is None:
             return
         paginator = self._client.get_paginator("list_objects_v2")

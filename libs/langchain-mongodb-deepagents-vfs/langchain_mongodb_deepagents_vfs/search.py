@@ -18,7 +18,7 @@ from pymongo_search_utils import vector_search_stage
 from wcmatch.glob import BRACE, GLOBSTAR, globmatch
 
 from langchain_mongodb_deepagents_vfs.backends.base import (
-    intersect_prefixes,
+    _intersect_prefixes,
     normalize_prefix,
 )
 from langchain_mongodb_deepagents_vfs.dtypes import (
@@ -124,7 +124,7 @@ class SearchRouter:
             AdapterError(E5003): Query failure.
         """
         prefix = normalize_prefix(path)
-        effective_prefix = intersect_prefixes(self._prefix, prefix)
+        effective_prefix = _intersect_prefixes(self._prefix, prefix)
         if effective_prefix is None:
             return LsResult(entries=[])
         pipeline: list[dict[str, Any]] = [
@@ -214,7 +214,7 @@ class SearchRouter:
 
     def _glob(self, pattern: str, path: str) -> GlobResult:
         prefix = normalize_prefix(path)
-        effective_prefix = intersect_prefixes(self._prefix, prefix)
+        effective_prefix = _intersect_prefixes(self._prefix, prefix)
         if effective_prefix is None:
             return GlobResult(matches=[])
         pipeline: list[dict[str, Any]] = [
@@ -262,7 +262,7 @@ class SearchRouter:
         # deepagents' file tools pass absolute paths ("/mongodb_vfs/.."); S3 keys
         # are relative, so a leading "/" would never match. Same as _key()/glob.
         path = path.lstrip("/")
-        prefix = intersect_prefixes(self._prefix, path)
+        prefix = _intersect_prefixes(self._prefix, path)
         if prefix is None:
             return _empty_grep_scope(path, glob)
         try:
