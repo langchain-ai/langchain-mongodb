@@ -732,7 +732,7 @@ class MongoDBStore(BaseStore):
         and thus not affect TTL, unlike `get`.
 
         Args:
-            namespace_prefix: Hierarchical path prefix to search within.
+            namespace_prefix: Hierarchical path prefix matched literally.
             query: Optional query for natural language search.
             filter: Key-value pairs to filter results.
             limit: Maximum number of items to return.
@@ -779,7 +779,14 @@ class MongoDBStore(BaseStore):
             pipeline: list[dict[str, Any]] = []
             match_cond: dict[str, Any] = {}
             if namespace_prefix:
-                match_cond = {"$expr": self._match_prefix(namespace_prefix)}
+                match_cond = {
+                    "$expr": {
+                        "$eq": [
+                            {"$slice": ["$namespace", len(namespace_prefix)]},
+                            {"$literal": list(namespace_prefix)},
+                        ]
+                    }
+                }
             if filter:
                 filter_cond = [{f"value.{k}": v} for k, v in filter.items()]
                 match_cond = {"$and": [match_cond] + filter_cond}

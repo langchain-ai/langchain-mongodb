@@ -422,6 +422,18 @@ def test_search_basic(store: MongoDBStore) -> None:
     assert len(result) == 1
 
 
+@pytest.mark.parametrize("label", ["*", "$draft"])
+def test_search_matches_literal_namespace_labels(
+    store: MongoDBStore, label: str
+) -> None:
+    namespace = ("a", label)
+    child = (*namespace, "notes")
+    store.put(namespace=namespace, key="parent", value={"data": "parent"})
+    store.put(namespace=child, key="child", value={"data": "child"})
+
+    assert {item.namespace for item in store.search(namespace)} == {namespace, child}
+
+
 def test_search_rejects_mql_operator_keys(store: MongoDBStore) -> None:
     # nested operator value — $exists bypass leaks all docs
     with pytest.raises(ValueError, match="MongoDB operator keys are not allowed"):
