@@ -32,3 +32,16 @@ def test_docstore(client: MongoClient, technical_report_pages: List[Document]) -
     sample = docstore.mget(["8", "16", "24", "36"])
     assert sample[2] is None
     assert all(isinstance(sample[i], Document) for i in [0, 1, 3])
+
+
+def test_yield_keys_uses_literal_prefix(client: MongoClient) -> None:
+    collection = client[DB_NAME][f"{COLLECTION_NAME}_literal_prefix"]
+    collection.drop()
+    store = MongoDBDocStore(collection=collection)
+    keys = ["notes.v1", "notes.v1:entry", "notes-v1:entry"]
+    store.mset([(key, Document(page_content="note")) for key in keys])
+
+    assert set(store.yield_keys(prefix="notes.v1")) == set(keys[:2])
+    assert set(store.yield_keys(prefix="notes")) == set(keys)
+    assert set(store.yield_keys(prefix="")) == set(keys)
+    assert set(store.yield_keys()) == set(keys)
