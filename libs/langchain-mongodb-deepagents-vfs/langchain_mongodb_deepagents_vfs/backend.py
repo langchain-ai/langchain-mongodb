@@ -19,11 +19,11 @@ from __future__ import annotations
 
 import logging
 import threading
+from hashlib import sha256
 from typing import Any, Literal
 
 import pymongo
 from deepagents.backends.protocol import BackendProtocol
-from pymongo.collection import Collection
 from pymongo.driver_info import DriverInfo
 
 from langchain_mongodb_deepagents_vfs.backends.base import (
@@ -73,7 +73,7 @@ except Exception:
 _DRIVER_INFO = DriverInfo(name="DeepAgents-MongoDB-FS", version=_VERSION)
 
 _DB_NAME = "langchain_mongodb_deepagents_vfs"
-_COLLECTION_NAME = "demo_chunks"
+_COLLECTION_PREFIX = "s3_chunks_v1_"
 
 WatcherType = Literal["polling", "sqs"]
 
@@ -94,8 +94,8 @@ class MongoFilesystemBackend(BackendProtocol):
         watcher: ``"polling"`` (default) or ``"sqs"``.
         sqs_queue_url: Required when ``watcher="sqs"``.
         aws_region: AWS region for S3 and SQS clients.
-        s3_prefix: Restrict every operation (read/write/edit/sync/watch) to
-            keys under this prefix. Defaults to ``DEFAULT_PREFIX`` rather than
+        s3_prefix: Restrict object access, search, sync, and watching to keys
+            under this literal prefix. Defaults to ``DEFAULT_PREFIX`` rather than
             the whole bucket — pass ``""`` to opt into whole-bucket access.
         debug: If True, re-raise exceptions after logging (local dev only).
     """
@@ -148,13 +148,14 @@ class MongoFilesystemBackend(BackendProtocol):
         mongo_client: pymongo.MongoClient[dict[str, Any]] = pymongo.MongoClient(
             mongodb_connection_string, driver=_DRIVER_INFO
         )
-        self._col: Collection = mongo_client[_DB_NAME][_COLLECTION_NAME]  # type: ignore[type-arg]
+        bucket_id = sha256(s3_bucket_name.encode("utf-8")).hexdigest()
+        self._col = mongo_client[_DB_NAME][f"{_COLLECTION_PREFIX}{bucket_id}"]
 
         self._index_manager = IndexManager(
             self._col, embedding_dimensions=embedding_dimensions
         )
         self._sync = InitialSync(self._store, self._chunker, self._embedder, self._col)
-        self._search = SearchRouter(self._col, self._embedder)
+        self._search = SearchRouter(self._col, self._embedder, prefix=s3_prefix)
 
         # Build watcher
         if watcher == "sqs":
@@ -166,6 +167,7 @@ class MongoFilesystemBackend(BackendProtocol):
                 queue_url=sqs_queue_url,  # type: ignore[arg-type]
                 region_name=aws_region,
                 prefix=s3_prefix,
+                bucket_name=s3_bucket_name,
             )
         else:
             self._watcher = PollingWatcher(

@@ -5,10 +5,13 @@ from __future__ import annotations
 import threading
 from unittest.mock import MagicMock
 
+import boto3
+import mongomock
 import pytest
 
 from langchain_mongodb_deepagents_vfs.backend import MongoFilesystemBackend
 from langchain_mongodb_deepagents_vfs.dtypes import SyncReport
+from langchain_mongodb_deepagents_vfs.watcher.polling import PollingWatcher
 
 
 def _backend_with_stubs(
@@ -113,3 +116,67 @@ class TestSearchSurfacesInitFailures:
         result = backend.ls("docs/")
 
         assert result == "ls-result"
+
+
+@pytest.mark.unit
+def test_bucket_collection_and_prefix_scope(s3_bucket, mock_embedder, monkeypatch):
+    client = mongomock.MongoClient()
+    monkeypatch.setattr(
+        "langchain_mongodb_deepagents_vfs.backend.pymongo.MongoClient",
+        lambda *a, **kw: client,
+    )
+    monkeypatch.setattr(
+        "langchain_mongodb_deepagents_vfs.backend.Embedder",
+        lambda *a, **kw: mock_embedder,
+    )
+    monkeypatch.setattr(PollingWatcher, "start", lambda self: None)
+    s3 = boto3.client("s3", region_name="us-east-1")
+    s3.create_bucket(Bucket="another-bucket")
+    prefix = "projects/[資料]./"
+    key = prefix + "docs/a.txt"
+    sibling = "projects/other/docs/b.txt"
+    s3.put_object(Bucket=s3_bucket, Key=key, Body=b"ocean coral")
+    s3.put_object(Bucket=s3_bucket, Key=sibling, Body=b"ocean currents")
+    s3.put_object(Bucket="another-bucket", Key=key, Body=b"ocean kelp")
+    legacy = client.langchain_mongodb_deepagents_vfs.demo_chunks
+    legacy.insert_one(
+        {"source_path": prefix + "legacy.txt", "content": "ocean", "line_start": 0}
+    )
+
+    def open_backend(bucket, prefix):
+        backend = MongoFilesystemBackend(
+            s3_bucket_name=bucket,
+            mongodb_connection_string="mongodb://unused",
+            s3_prefix=prefix,
+            debug=True,
+        )
+        backend._init_thread.join(timeout=10)
+        assert backend._ready.is_set() and not backend.init_errors
+        return backend
+
+    whole = open_backend(s3_bucket, "")
+    scoped = open_backend(s3_bucket, prefix)
+    other = open_backend("another-bucket", prefix)
+    assert whole._col == scoped._col != other._col
+    assert legacy.count_documents({}) == 1
+    assert scoped.initial_sync_report.skipped == 1
+    assert {d["path"] for d in whole.grep("ocean").matches} == {key, sibling}
+    assert [d["text"] for d in other.grep("ocean").matches] == ["ocean kelp"]
+    assert [d["path"] for d in scoped.grep("ocean", path="/projects").matches] == [key]
+    assert scoped.grep("ocean", path=sibling).error.startswith("[E5005]")
+    assert [d["path"] for d in scoped.ls("projects").entries] == [prefix]
+    assert [d["path"] for d in scoped.ls(prefix + "docs").entries] == [key]
+    assert [d["path"] for d in scoped.glob("*.txt", path=prefix + "docs/").matches] == [
+        key
+    ]
+    assert scoped.glob("**/*.txt", path="projects/other/").matches == []
+
+    updated = prefix + "docs/new.txt"
+    s3.put_object(Bucket=s3_bucket, Key=updated, Body=b"ocean waves")
+    scoped._watcher._poll()
+    assert {d["path"] for d in whole.grep("ocean").matches} == {key, sibling, updated}
+    assert other._col.count_documents({"source_path": updated}) == 0
+    assert (
+        scoped._col.find_one({"source_path": updated})["source_path_hex"]
+        == updated.encode().hex()
+    )

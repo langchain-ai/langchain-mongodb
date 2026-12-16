@@ -141,7 +141,7 @@ class IndexManager:
                 dimensions=self._dims,
                 similarity="cosine",
                 # Declare filterable fields so $vectorSearch filter clauses work
-                filters=["source_path", "filename"],
+                filters=["source_path_hex"],
             )
             logger.info("Vector search index '%s' creation initiated.", index_name)
         except OperationFailure as exc:
@@ -159,7 +159,7 @@ class IndexManager:
                     # lucene.keyword: whole field is a single token; wildcard queries with
                     # allowAnalyzedField=true match against the full string value
                     "filename": {"type": "string", "analyzer": "lucene.keyword"},
-                    "source_path": {"type": "string", "analyzer": "lucene.keyword"},
+                    "source_path_hex": {"type": "token"},
                 },
             }
         }
@@ -178,7 +178,6 @@ class IndexManager:
                 ) from exc
             return
 
-        # Migrate: update if filename is not lucene.keyword or source_path is missing
         current_fields = (
             existing[index_name]
             .get("latestDefinition", {})
@@ -189,13 +188,13 @@ class IndexManager:
         correct = (
             current_filename.get("type") == "string"
             and current_filename.get("analyzer") == "lucene.keyword"
-            and "source_path" in current_fields
+            and current_fields.get("source_path_hex", {}).get("type") == "token"
         )
         if not correct:
             try:
                 self._col.update_search_index(index_name, definition)
                 logger.info(
-                    "Full-text search index '%s' updated: filename migrated to lucene.keyword.",
+                    "Full-text search index '%s' updated.",
                     index_name,
                 )
             except OperationFailure as exc:

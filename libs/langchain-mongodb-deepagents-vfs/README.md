@@ -87,7 +87,7 @@ with MongoFilesystemBackend(
 | `watcher` | No | `"polling"` | `"polling"` or `"sqs"` |
 | `sqs_queue_url` | If `watcher="sqs"` | — | Full SQS queue URL |
 | `aws_region` | No | `AWS_DEFAULT_REGION` env, then the boto3 chain | AWS region for S3, SQS **and Bedrock embeddings** — all three resolve it the same way, so they cannot end up split across regions |
-| `s3_prefix` | No | `"mongodb_vfs/"` | Restricts every operation (read/write/edit/sync/watch) to keys under this prefix. A trailing `/` is added if missing. Pass `""` to opt into whole-bucket access |
+| `s3_prefix` | No | `"mongodb_vfs/"` | Restricts object access, search, sync, and watching to keys under this prefix. A trailing `/` is added if missing. Pass `""` to opt into whole-bucket access |
 | `debug` | No | `False` | Re-raise exceptions instead of returning error DTOs (local dev) |
 
 ### Embedding provider selection
@@ -189,12 +189,20 @@ Format is detected by file extension; magic bytes are used as a fallback for ext
 
 If the embedding API is unavailable at query time, `grep` falls back to full-text only. On non-Atlas MongoDB (mongomock, community server), `grep` falls back to a regex query.
 
+`ls`, `glob`, and `grep` search only the configured S3 bucket and prefix. Their `path` argument narrows that scope; it never widens it. Paths and results still use full S3 keys, and `glob` patterns are relative to the requested `path`. Atlas grep applies the effective key prefix before selecting text and vector candidates.
+
+#### Upgrading the search index
+
+The backend now stores chunks and search indexes in a versioned collection per S3 bucket (`s3_chunks_v1_<SHA-256 of the bucket name>` in `langchain_mongodb_deepagents_vfs`). Instances pointed at the same bucket share that collection, even when they use different prefixes. Use separate MongoDB deployments for unrelated S3 environments that can reuse the same bucket name.
+
+The backend does not read or copy the old `demo_chunks` collection. On first startup after upgrading, it provisions indexes and rebuilds the new collection from S3 under the configured prefix. Allow time and embedding capacity for this rebuild, and ensure the MongoDB user can create the collection and its indexes and read and write its documents. The old collection is not removed automatically; retire it separately once older instances no longer use it.
+
 `glob` has a single implementation on every cluster. It matches with [`wcmatch`](https://facelessuser.github.io/wcmatch/) using the same flags as DeepAgents' own backends, so it follows the standard glob semantics the `BackendProtocol` documents: `*` stays within one path segment, `**` recurses, and `?`, `[abc]`, `{a,b}` all work. Atlas Search's `wildcard` operator cannot express `**`, `[abc]` or `{a,b}`, so matching identically everywhere means matching in Python; only one document per distinct key is fetched, making the cost O(files) rather than O(chunks).
 
 ### Watcher
 
 - **PollingWatcher** (default): ETag diff on a 10-second interval, zero AWS infra required. Backs off gracefully on S3 list failures.
-- **SQSWatcher** (production): S3 event notifications via SQS long-polling (20s), near real-time. Requires S3 → SQS event notifications configured in AWS.
+- **SQSWatcher** (production): S3 event notifications via SQS long-polling (20s), near real-time. Requires S3 → SQS event notifications configured in AWS. Use a queue dedicated to the watched bucket and prefix: a consumer discards events outside its scope.
 
 ### Object size limit
 

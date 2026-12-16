@@ -13,6 +13,7 @@ from langchain_mongodb_deepagents_vfs.backends.base import (
     DEFAULT_PREFIX,
     MAX_READ_BYTES,
     ObjectStoreBackend,
+    intersect_prefixes,
     normalize_prefix,
 )
 from langchain_mongodb_deepagents_vfs.dtypes import (
@@ -234,10 +235,14 @@ class S3Backend(ObjectStoreBackend):
         return responses
 
     def list_keys(self, prefix: str = "") -> Iterator[tuple[str, str]]:
+        effective_prefix = intersect_prefixes(self._prefix, normalize_prefix(prefix))
+        if effective_prefix is None:
+            return
         paginator = self._client.get_paginator("list_objects_v2")
-        prefix = normalize_prefix(prefix)
         try:
-            for page in paginator.paginate(Bucket=self._bucket, Prefix=prefix):
+            for page in paginator.paginate(
+                Bucket=self._bucket, Prefix=effective_prefix
+            ):
                 for obj in page.get("Contents", []):
                     yield obj["Key"], obj.get("ETag", "").strip('"')
         except ClientError as exc:
