@@ -478,25 +478,51 @@ class MongoDBStore(BaseStore):
                 )
 
     @staticmethod
-    def _match_prefix(prefix: NamespacePath) -> dict[str, Any]:
-        """Helper for list_namespaces."""
-        if not prefix or prefix == "*":
+    def _match_prefix(
+        prefix: NamespacePath, *, wildcards: bool = True
+    ) -> dict[str, Any]:
+        """Helper for list_namespaces and search.
+
+        Namespace parts are wrapped in ``$literal`` because inside ``$expr`` a
+        string beginning with ``$`` would otherwise be read as a field path.
+
+        Args:
+            prefix: Namespace path that must start the namespace.
+            wildcards: If True, a ``"*"`` part matches any value at that
+                position. If False, ``"*"`` is an ordinary label.
+        """
+        if not prefix or (wildcards and prefix == "*"):
             return {}
-        if "*" not in prefix:
-            return {"$eq": [{"$slice": ["$namespace", len(prefix)]}, list(prefix)]}
+        if not wildcards or "*" not in prefix:
+            return {
+                "$eq": [
+                    {"$slice": ["$namespace", len(prefix)]},
+                    {"$literal": list(prefix)},
+                ]
+            }
         matches = []
         for i, p in enumerate(prefix):
             if p != "*":
-                matches.append({"$eq": [{"$arrayElemAt": ["$namespace", i]}, p]})
+                matches.append(
+                    {"$eq": [{"$arrayElemAt": ["$namespace", i]}, {"$literal": p}]}
+                )
         return {"$and": matches}
 
     @staticmethod
     def _match_suffix(suffix: NamespacePath) -> dict[str, Any]:
-        """Helper for list_namespaces."""
+        """Helper for list_namespaces.
+
+        Namespace parts are wrapped in ``$literal``; see ``_match_prefix``.
+        """
         if not suffix or suffix == "*":
             return {}
         if "*" not in suffix:
-            return {"$eq": [{"$slice": ["$namespace", -1 * len(suffix)]}, list(suffix)]}
+            return {
+                "$eq": [
+                    {"$slice": ["$namespace", -1 * len(suffix)]},
+                    {"$literal": list(suffix)},
+                ]
+            }
         matches = []
         for i, p in enumerate(suffix):
             if p != "*":
@@ -509,7 +535,7 @@ class MongoDBStore(BaseStore):
                                     {"$subtract": [{"$size": "$namespace"}, i]},
                                 ]
                             },
-                            p,
+                            {"$literal": p},
                         ]
                     }
                 )
@@ -780,12 +806,7 @@ class MongoDBStore(BaseStore):
             match_cond: dict[str, Any] = {}
             if namespace_prefix:
                 match_cond = {
-                    "$expr": {
-                        "$eq": [
-                            {"$slice": ["$namespace", len(namespace_prefix)]},
-                            {"$literal": list(namespace_prefix)},
-                        ]
-                    }
+                    "$expr": self._match_prefix(namespace_prefix, wildcards=False)
                 }
             if filter:
                 filter_cond = [{f"value.{k}": v} for k, v in filter.items()]
