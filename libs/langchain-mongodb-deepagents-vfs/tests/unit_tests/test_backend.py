@@ -96,6 +96,8 @@ class TestSearchSurfacesInitFailures:
         assert result.error is not None
         assert "index" in result.error.lower()
         backend._search.grep.assert_not_called()
+        backend._sync.run.assert_not_called()
+        backend._watcher.start.assert_not_called()
 
     def test_glob_errors_when_initial_sync_failed(self):
         backend = _backend_with_stubs(initial_sync_error=RuntimeError("S3 unreachable"))

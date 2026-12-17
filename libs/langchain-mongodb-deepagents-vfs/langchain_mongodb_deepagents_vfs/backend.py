@@ -215,6 +215,8 @@ class MongoFilesystemBackend(BackendProtocol):
             logger.error("Index provisioning failed: %s", exc, exc_info=True)
             self.init_errors.append(f"index provisioning failed: {exc}")
             self._index_provisioning_failed = True
+            self._ready.set()
+            return
 
         try:
             logger.info("Running initial sync…")
