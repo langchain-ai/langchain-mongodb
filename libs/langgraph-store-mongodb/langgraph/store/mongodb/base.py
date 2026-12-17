@@ -500,7 +500,11 @@ class MongoDBStore(BaseStore):
                     {"$literal": list(prefix)},
                 ]
             }
-        matches = []
+        # A "*" matches any single part, so it still needs a part to match:
+        # the namespace must have at least len(prefix) parts. It may have more.
+        matches: list[dict[str, Any]] = [
+            {"$gte": [{"$size": "$namespace"}, len(prefix)]}
+        ]
         for i, p in enumerate(prefix):
             if p != "*":
                 matches.append(

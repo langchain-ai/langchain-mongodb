@@ -452,6 +452,32 @@ def test_list_namespaces_suffix_wildcards(
     assert set(store.list_namespaces(suffix=suffix)) == expected
 
 
+@pytest.mark.parametrize(
+    "prefix, expected",
+    [
+        (("users", "*"), {("users", "123"), ("users", "456", "settings")}),
+        (("a", "*", "f"), {("a", "b", "f"), ("a", "c", "f")}),
+        (
+            ("*", "b"),
+            {
+                ("a", "b", "c"),
+                ("a", "b", "d", "e"),
+                ("a", "b", "d", "i"),
+                ("a", "b", "f"),
+            },
+        ),
+        # ("users", "123") is shorter than the prefix, so it cannot match.
+        (("users", "*", "*"), {("users", "456", "settings")}),
+        (("*", "*", "*", "*"), {("a", "b", "d", "e"), ("a", "b", "d", "i")}),
+    ],
+)
+def test_list_namespaces_prefix_wildcards(
+    store: MongoDBStore, prefix: tuple[str, ...], expected: set[tuple[str, ...]]
+) -> None:
+    """A "*" in a prefix matches exactly one part, so shorter namespaces don't match."""
+    assert set(store.list_namespaces(prefix=prefix)) == expected
+
+
 def test_list_namespaces_matches_dollar_labels_literally(store: MongoDBStore) -> None:
     """A namespace part starting with ``$`` is data, not a field path."""
     namespace = ("a", "$draft", "notes")

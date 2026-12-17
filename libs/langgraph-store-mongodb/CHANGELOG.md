@@ -9,9 +9,10 @@
 - Match namespace parts literally in `MongoDBStore.list_namespaces()`: a part
   starting with `$` is no longer evaluated as a field path. `*` remains a
   wildcard there.
-- Fix wildcard suffix matching in `MongoDBStore.list_namespaces()`. A suffix with
-  a concrete part before a `*`, such as `("b", "*")`, previously matched
-  nothing. Namespaces shorter than the suffix no longer match.
+- Fix wildcard prefix and suffix matching in `MongoDBStore.list_namespaces()`.
+  A suffix with a concrete part before a `*`, such as `("b", "*")`, previously
+  matched nothing. Namespaces shorter than the prefix or suffix no longer match,
+  so `prefix=("a", "*")` no longer returns `("a",)`.
 
 ## Changes in version 0.4.1 (2026/11/17)
 
