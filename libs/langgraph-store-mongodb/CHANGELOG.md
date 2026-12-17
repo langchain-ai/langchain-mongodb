@@ -2,7 +2,7 @@
 
 ---
 
-## Changes in version 0.5.0 (unreleased)
+## Changes in version 0.5.0 (2026/12/17)
 
 - Match namespace prefixes literally in `MongoDBStore.search()`, including
   labels that contain `*` or start with `$`.
