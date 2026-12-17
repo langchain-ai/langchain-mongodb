@@ -523,7 +523,12 @@ class MongoDBStore(BaseStore):
                     {"$literal": list(suffix)},
                 ]
             }
-        matches = []
+        # Part i of the suffix sits at index ``size - len(suffix) + i``. A
+        # namespace shorter than the suffix would give a negative index, which
+        # $arrayElemAt reads from the end, so it is excluded explicitly.
+        matches: list[dict[str, Any]] = [
+            {"$gte": [{"$size": "$namespace"}, len(suffix)]}
+        ]
         for i, p in enumerate(suffix):
             if p != "*":
                 matches.append(
@@ -532,7 +537,12 @@ class MongoDBStore(BaseStore):
                             {
                                 "$arrayElemAt": [
                                     "$namespace",
-                                    {"$subtract": [{"$size": "$namespace"}, i]},
+                                    {
+                                        "$add": [
+                                            {"$size": "$namespace"},
+                                            i - len(suffix),
+                                        ]
+                                    },
                                 ]
                             },
                             {"$literal": p},
