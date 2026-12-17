@@ -500,7 +500,11 @@ class MongoDBStore(BaseStore):
                     {"$literal": list(prefix)},
                 ]
             }
-        matches = []
+        # A "*" matches any single part, so it still needs a part to match:
+        # the namespace must have at least len(prefix) parts. It may have more.
+        matches: list[dict[str, Any]] = [
+            {"$gte": [{"$size": "$namespace"}, len(prefix)]}
+        ]
         for i, p in enumerate(prefix):
             if p != "*":
                 matches.append(
@@ -523,7 +527,12 @@ class MongoDBStore(BaseStore):
                     {"$literal": list(suffix)},
                 ]
             }
-        matches = []
+        # Part i of the suffix sits at index ``size - len(suffix) + i``. A
+        # namespace shorter than the suffix would give a negative index, which
+        # $arrayElemAt reads from the end, so it is excluded explicitly.
+        matches: list[dict[str, Any]] = [
+            {"$gte": [{"$size": "$namespace"}, len(suffix)]}
+        ]
         for i, p in enumerate(suffix):
             if p != "*":
                 matches.append(
@@ -532,7 +541,12 @@ class MongoDBStore(BaseStore):
                             {
                                 "$arrayElemAt": [
                                     "$namespace",
-                                    {"$subtract": [{"$size": "$namespace"}, i]},
+                                    {
+                                        "$add": [
+                                            {"$size": "$namespace"},
+                                            i - len(suffix),
+                                        ]
+                                    },
                                 ]
                             },
                             {"$literal": p},
