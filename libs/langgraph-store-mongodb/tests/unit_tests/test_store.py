@@ -422,6 +422,36 @@ def test_search_basic(store: MongoDBStore) -> None:
     assert len(result) == 1
 
 
+@pytest.mark.parametrize("label", ["*", "$draft"])
+def test_search_matches_literal_namespace_labels(
+    store: MongoDBStore, label: str
+) -> None:
+    namespace = ("a", label)
+    child = (*namespace, "notes")
+    store.put(namespace=namespace, key="parent", value={"data": "parent"})
+    store.put(namespace=child, key="child", value={"data": "child"})
+
+    assert {item.namespace for item in store.search(namespace)} == {namespace, child}
+
+
+def test_list_namespaces_matches_dollar_labels_literally(store: MongoDBStore) -> None:
+    """A namespace part starting with ``$`` is data, not a field path."""
+    namespace = ("a", "$draft", "notes")
+    store.put(namespace=namespace, key="k", value={"data": "x"})
+    # A field named "draft" would be what "$draft" resolves to if not literal.
+    store.collection.update_many({}, {"$set": {"draft": "b"}})
+
+    # Plain prefix and suffix
+    assert store.list_namespaces(prefix=("a", "$draft")) == [namespace]
+    assert store.list_namespaces(suffix=("$draft", "notes")) == [namespace]
+    # Wildcards still work alongside a literal "$" part
+    assert store.list_namespaces(prefix=("*", "$draft")) == [namespace]
+    assert store.list_namespaces(prefix=("a", "*", "notes")) == [namespace]
+    # "$draft" must not match the unrelated value of the "draft" field
+    assert store.list_namespaces(prefix=("a", "$draft", "$draft")) == []
+    assert store.list_namespaces(prefix=("$draft",)) == []
+
+
 def test_search_rejects_mql_operator_keys(store: MongoDBStore) -> None:
     # nested operator value — $exists bypass leaks all docs
     with pytest.raises(ValueError, match="MongoDB operator keys are not allowed"):
