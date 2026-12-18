@@ -77,6 +77,7 @@ class FileRecord:
     def to_dict(self) -> dict[str, Any]:
         return {
             "source_path": self.source_path,
+            "source_path_hex": self.source_path.encode("utf-8").hex(),
             "chunk_index": self.chunk_index,
             "content": self.content,
             "embedding": self.embedding,
