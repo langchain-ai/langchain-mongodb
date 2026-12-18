@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Generator, Iterable, Iterator, List, Optional, Sequence, Union
 
 from langchain_core.documents import Document
@@ -121,7 +122,7 @@ class MongoDBDocStore(BaseStore):
     def yield_keys(
         self, *, prefix: Optional[str] = None
     ) -> Union[Iterator[str], Iterator[str]]:
-        """Get an iterator over keys that match the given prefix.
+        """Get an iterator over keys that start with the given literal prefix.
 
         Args:
             prefix (str): The prefix to match.
@@ -131,7 +132,7 @@ class MongoDBDocStore(BaseStore):
             This method is allowed to return an iterator over either str
             depending on what makes more sense for the given store.
         """
-        query = {"_id": {"$regex": f"^{prefix}"}} if prefix else {}
+        query = {"_id": {"$regex": f"^{re.escape(prefix)}"}} if prefix else {}
         for document in self.collection.find(query, {"_id": 1}):
             yield document["_id"]
 

@@ -313,6 +313,33 @@ def test_namespace_separator_collision_raises(store: MongoDBStore) -> None:
             store.batch([PutOp(namespace=ns, key="key", value={"v": 1})])
 
 
+def test_non_string_key(store: MongoDBStore) -> None:
+    """Keys are coerced with str(), consistent with BaseStore."""
+    ns = ("a", "b", "c")
+    n_items = store.collection.count_documents({})
+
+    for key in ({"$ne": "id_x"}, ["id_0"], None):
+        assert store.get(ns, key) is None  # type: ignore[arg-type]
+        assert store.batch([GetOp(namespace=ns, key=key)]) == [None]  # type: ignore[arg-type]
+        store.delete(ns, key)  # type: ignore[arg-type]
+        store.batch([PutOp(namespace=ns, key=key, value=None)])  # type: ignore[arg-type]
+        assert store.collection.count_documents({}) == n_items
+
+        store.batch([PutOp(namespace=ns, key=key, value={"v": 1})])  # type: ignore[arg-type]
+        item = store.get(ns, str(key))
+        assert item is not None and item.key == str(key)
+        coerced = store.get(ns, key)  # type: ignore[arg-type]
+        assert coerced is not None and coerced.value == item.value == {"v": 1}
+        store.batch([PutOp(namespace=ns, key=key, value=None)])  # type: ignore[arg-type]
+        assert store.collection.count_documents({}) == n_items
+
+    store.put(ns, 7, {"v": 7})  # type: ignore[arg-type]
+    item = store.get(ns, 7)  # type: ignore[arg-type]
+    assert item is not None and item.key == "7"
+    store.delete(ns, 7)  # type: ignore[arg-type]
+    assert store.get(ns, "7") is None
+
+
 def test_delete(store: MongoDBStore) -> None:
     n_items = store.collection.count_documents({})
     store.delete(namespace=("a", "b", "c"), key="id_0")
@@ -393,6 +420,80 @@ def test_search_basic(store: MongoDBStore) -> None:
     store.put(namespace=namespace, key="id_foo", value={"data": "value_foo"})
     result = store.search(namespace, filter={"data": "value_foo"})
     assert len(result) == 1
+
+
+@pytest.mark.parametrize("label", ["*", "$draft"])
+def test_search_matches_literal_namespace_labels(
+    store: MongoDBStore, label: str
+) -> None:
+    namespace = ("a", label)
+    child = (*namespace, "notes")
+    store.put(namespace=namespace, key="parent", value={"data": "parent"})
+    store.put(namespace=child, key="child", value={"data": "child"})
+
+    assert {item.namespace for item in store.search(namespace)} == {namespace, child}
+
+
+@pytest.mark.parametrize(
+    "suffix, expected",
+    [
+        (("b", "*"), {("a", "b", "c"), ("a", "b", "f")}),
+        (("a", "*", "f"), {("a", "b", "f"), ("a", "c", "f")}),
+        (("*", "d", "*"), {("a", "b", "d", "e"), ("a", "b", "d", "i")}),
+        (("*", "f"), {("a", "b", "f"), ("a", "c", "f"), ("b", "a", "f")}),
+        # ("users", "123") is shorter than the suffix, so it cannot match.
+        (("123", "*", "*"), set()),
+    ],
+)
+def test_list_namespaces_suffix_wildcards(
+    store: MongoDBStore, suffix: tuple[str, ...], expected: set[tuple[str, ...]]
+) -> None:
+    """A "*" in a suffix matches any single part at that position."""
+    assert set(store.list_namespaces(suffix=suffix)) == expected
+
+
+@pytest.mark.parametrize(
+    "prefix, expected",
+    [
+        (("users", "*"), {("users", "123"), ("users", "456", "settings")}),
+        (("a", "*", "f"), {("a", "b", "f"), ("a", "c", "f")}),
+        (
+            ("*", "b"),
+            {
+                ("a", "b", "c"),
+                ("a", "b", "d", "e"),
+                ("a", "b", "d", "i"),
+                ("a", "b", "f"),
+            },
+        ),
+        # ("users", "123") is shorter than the prefix, so it cannot match.
+        (("users", "*", "*"), {("users", "456", "settings")}),
+        (("*", "*", "*", "*"), {("a", "b", "d", "e"), ("a", "b", "d", "i")}),
+    ],
+)
+def test_list_namespaces_prefix_wildcards(
+    store: MongoDBStore, prefix: tuple[str, ...], expected: set[tuple[str, ...]]
+) -> None:
+    """A "*" in a prefix matches exactly one part, so shorter namespaces don't match."""
+    assert set(store.list_namespaces(prefix=prefix)) == expected
+
+
+def test_list_namespaces_matches_dollar_labels_literally(store: MongoDBStore) -> None:
+    """A namespace part starting with ``$`` is data, not a field path."""
+    namespace = ("a", "$draft", "notes")
+    store.put(namespace=namespace, key="k", value={"data": "x"})
+    # A field named "draft" would be what "$draft" resolves to if not literal.
+    store.collection.update_many({}, {"$set": {"draft": "b"}})
+
+    # Plain prefix and suffix
+    assert store.list_namespaces(prefix=("a", "$draft")) == [namespace]
+    assert store.list_namespaces(suffix=("$draft", "notes")) == [namespace]
+    # Wildcards still work alongside a literal "$" part
+    assert store.list_namespaces(prefix=("*", "$draft")) == [namespace]
+    assert store.list_namespaces(prefix=("a", "*", "notes")) == [namespace]
+    # "$draft" must not match the unrelated value of the "draft" field
+    assert store.list_namespaces(prefix=("a", "$draft", "$draft")) == []
+    assert store.list_namespaces(prefix=("$draft",)) == []
 
 
 def test_search_rejects_mql_operator_keys(store: MongoDBStore) -> None:
