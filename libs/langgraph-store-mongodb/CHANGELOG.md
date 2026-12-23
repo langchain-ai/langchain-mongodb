@@ -2,6 +2,18 @@
 
 ---
 
+## Changes in version 0.5.0 (2026/12/17)
+
+- Match namespace prefixes literally in `MongoDBStore.search()`, including
+  labels that contain `*` or start with `$`.
+- Match namespace parts literally in `MongoDBStore.list_namespaces()`: a part
+  starting with `$` is no longer evaluated as a field path. `*` remains a
+  wildcard there.
+- Fix wildcard prefix and suffix matching in `MongoDBStore.list_namespaces()`.
+  A suffix with a concrete part before a `*`, such as `("b", "*")`, previously
+  matched nothing. Namespaces shorter than the prefix or suffix no longer match,
+  so `prefix=("a", "*")` no longer returns `("a",)`.
+
 ## Changes in version 0.4.1 (2026/11/17)
 
 - Coerce item keys to `str` in `MongoDBStore.get()`, `delete()`, and `batch()`,
