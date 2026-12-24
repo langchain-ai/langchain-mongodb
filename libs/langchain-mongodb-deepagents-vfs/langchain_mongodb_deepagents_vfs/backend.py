@@ -273,6 +273,23 @@ class MongoFilesystemBackend(BackendProtocol):
                 "search results would be incomplete or empty.",
             )
 
+    def wait_for_sync(self) -> SyncReport:
+        """Wait for the initial sync and return its report without running a search.
+
+        Repeated calls return the same report. Check ``report.failed`` for
+        individual file failures. This does not wait for the watcher to start.
+
+        Raises:
+            AdapterError: If index provisioning or the initial sync failed outright.
+        """
+        self._wait_ready()
+        if self.initial_sync_report is None:
+            raise AdapterError(
+                ErrorCode.E1005_INITIAL_SYNC_FAILED,
+                "Initial sync completed without a report.",
+            )
+        return self.initial_sync_report
+
     # ------------------------------------------------------------------
     # Search operations (route through SearchRouter after sync)
     # ------------------------------------------------------------------
