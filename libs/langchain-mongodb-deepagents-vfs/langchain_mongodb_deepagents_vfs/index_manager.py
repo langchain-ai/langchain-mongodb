@@ -129,8 +129,29 @@ class IndexManager:
 
     def _ensure_vector_search_index(self) -> None:
         index_name = "vector_search_embedding"
-        existing = {idx["name"] for idx in self._col.list_search_indexes()}
-        if index_name in existing:
+        existing = next(iter(self._col.list_search_indexes(name=index_name)), None)
+        if existing is not None:
+            dimensions = next(
+                (
+                    field.get("numDimensions")
+                    for field in existing.get("latestDefinition", {}).get("fields", [])
+                    if field.get("type") == "vector"
+                    and field.get("path") == "embedding"
+                ),
+                None,
+            )
+            if dimensions != self._dims:
+                detail = (
+                    f"uses {dimensions} dimensions"
+                    if dimensions is not None
+                    else "has no verifiable embedding dimensions"
+                )
+                raise AdapterError(
+                    ErrorCode.E1004_INDEX_PROVISION_FAILED,
+                    f"Existing vector index '{index_name}' {detail}; "
+                    f"this backend is configured for {self._dims}. "
+                    "Use the existing embedding configuration or rebuild the collection.",
+                )
             logger.debug("Vector search index '%s' already exists.", index_name)
             return
         try:
@@ -141,7 +162,7 @@ class IndexManager:
                 dimensions=self._dims,
                 similarity="cosine",
                 # Declare filterable fields so $vectorSearch filter clauses work
-                filters=["source_path", "filename"],
+                filters=["source_path_hex"],
             )
             logger.info("Vector search index '%s' creation initiated.", index_name)
         except OperationFailure as exc:
@@ -159,7 +180,7 @@ class IndexManager:
                     # lucene.keyword: whole field is a single token; wildcard queries with
                     # allowAnalyzedField=true match against the full string value
                     "filename": {"type": "string", "analyzer": "lucene.keyword"},
-                    "source_path": {"type": "string", "analyzer": "lucene.keyword"},
+                    "source_path_hex": {"type": "token"},
                 },
             }
         }
@@ -178,7 +199,6 @@ class IndexManager:
                 ) from exc
             return
 
-        # Migrate: update if filename is not lucene.keyword or source_path is missing
         current_fields = (
             existing[index_name]
             .get("latestDefinition", {})
@@ -189,13 +209,13 @@ class IndexManager:
         correct = (
             current_filename.get("type") == "string"
             and current_filename.get("analyzer") == "lucene.keyword"
-            and "source_path" in current_fields
+            and current_fields.get("source_path_hex", {}).get("type") == "token"
         )
         if not correct:
             try:
                 self._col.update_search_index(index_name, definition)
                 logger.info(
-                    "Full-text search index '%s' updated: filename migrated to lucene.keyword.",
+                    "Full-text search index '%s' updated.",
                     index_name,
                 )
             except OperationFailure as exc:
