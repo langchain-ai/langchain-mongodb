@@ -478,26 +478,61 @@ class MongoDBStore(BaseStore):
                 )
 
     @staticmethod
-    def _match_prefix(prefix: NamespacePath) -> dict[str, Any]:
-        """Helper for list_namespaces."""
-        if not prefix or prefix == "*":
+    def _match_prefix(
+        prefix: NamespacePath, *, wildcards: bool = True
+    ) -> dict[str, Any]:
+        """Helper for list_namespaces and search.
+
+        Namespace parts are wrapped in ``$literal`` because inside ``$expr`` a
+        string beginning with ``$`` would otherwise be read as a field path.
+
+        Args:
+            prefix: Namespace path that must start the namespace.
+            wildcards: If True, a ``"*"`` part matches any value at that
+                position. If False, ``"*"`` is an ordinary label.
+        """
+        if not prefix or (wildcards and prefix == "*"):
             return {}
-        if "*" not in prefix:
-            return {"$eq": [{"$slice": ["$namespace", len(prefix)]}, list(prefix)]}
-        matches = []
+        if not wildcards or "*" not in prefix:
+            return {
+                "$eq": [
+                    {"$slice": ["$namespace", len(prefix)]},
+                    {"$literal": list(prefix)},
+                ]
+            }
+        # A "*" matches any single part, so it still needs a part to match:
+        # the namespace must have at least len(prefix) parts. It may have more.
+        matches: list[dict[str, Any]] = [
+            {"$gte": [{"$size": "$namespace"}, len(prefix)]}
+        ]
         for i, p in enumerate(prefix):
             if p != "*":
-                matches.append({"$eq": [{"$arrayElemAt": ["$namespace", i]}, p]})
+                matches.append(
+                    {"$eq": [{"$arrayElemAt": ["$namespace", i]}, {"$literal": p}]}
+                )
         return {"$and": matches}
 
     @staticmethod
     def _match_suffix(suffix: NamespacePath) -> dict[str, Any]:
-        """Helper for list_namespaces."""
+        """Helper for list_namespaces.
+
+        Namespace parts are wrapped in ``$literal``; see ``_match_prefix``.
+        """
         if not suffix or suffix == "*":
             return {}
         if "*" not in suffix:
-            return {"$eq": [{"$slice": ["$namespace", -1 * len(suffix)]}, list(suffix)]}
-        matches = []
+            return {
+                "$eq": [
+                    {"$slice": ["$namespace", -1 * len(suffix)]},
+                    {"$literal": list(suffix)},
+                ]
+            }
+        # Part i of the suffix sits at index ``size - len(suffix) + i``. A
+        # namespace shorter than the suffix would give a negative index, which
+        # $arrayElemAt reads from the end, so it is excluded explicitly.
+        matches: list[dict[str, Any]] = [
+            {"$gte": [{"$size": "$namespace"}, len(suffix)]}
+        ]
         for i, p in enumerate(suffix):
             if p != "*":
                 matches.append(
@@ -506,10 +541,15 @@ class MongoDBStore(BaseStore):
                             {
                                 "$arrayElemAt": [
                                     "$namespace",
-                                    {"$subtract": [{"$size": "$namespace"}, i]},
+                                    {
+                                        "$add": [
+                                            {"$size": "$namespace"},
+                                            i - len(suffix),
+                                        ]
+                                    },
                                 ]
                             },
-                            p,
+                            {"$literal": p},
                         ]
                     }
                 )
@@ -732,7 +772,7 @@ class MongoDBStore(BaseStore):
         and thus not affect TTL, unlike `get`.
 
         Args:
-            namespace_prefix: Hierarchical path prefix to search within.
+            namespace_prefix: Hierarchical path prefix matched literally.
             query: Optional query for natural language search.
             filter: Key-value pairs to filter results.
             limit: Maximum number of items to return.
@@ -779,7 +819,9 @@ class MongoDBStore(BaseStore):
             pipeline: list[dict[str, Any]] = []
             match_cond: dict[str, Any] = {}
             if namespace_prefix:
-                match_cond = {"$expr": self._match_prefix(namespace_prefix)}
+                match_cond = {
+                    "$expr": self._match_prefix(namespace_prefix, wildcards=False)
+                }
             if filter:
                 filter_cond = [{f"value.{k}": v} for k, v in filter.items()]
                 match_cond = {"$and": [match_cond] + filter_cond}

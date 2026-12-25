@@ -2,6 +2,12 @@
 
 ---
 
+## Changes in version 0.12.2 (2026/12/16)
+
+- Match `MongoDBDocStore.yield_keys` prefixes literally so punctuation in a
+  prefix is not interpreted as a regular expression.
+- Raise the minimum supported PyMongo version to `4.18.2`.
+
 ## Changes in version 0.12.0 (2026/08/24)
 
 - Fix MongoDBStructuredQueryTranslator to convert LangChain's internal ISO 8601
