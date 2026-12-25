@@ -148,7 +148,8 @@ def _execute_test(
         ("foo", "bar", [Generation(text="fizz")]),
         ("foo", FakeLLM(), [Generation(text="fizz")]),
         (
-            [HumanMessage(content="foo")],
+            # Chat cache keys omit message IDs.
+            [HumanMessage(content="foo", id=None)],
             FakeChatModel(),
             [ChatGeneration(message=AIMessage(content="foo"))],
         ),
