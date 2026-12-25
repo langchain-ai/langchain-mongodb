@@ -17,9 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version:
-          - "3.11"
-          - "3.13"
+        python-version: ${{ fromJSON(startsWith(inputs.working-directory, 'libs/langgraph-') && '["3.11", "3.13"]' || '["3.11", "3.13", "3.15"]') }}
     name: "run test #${{ matrix.python-version }}"
     steps:
       - uses: actions/checkout@v7
@@ -83,6 +81,7 @@ jobs:
           echo "$STATUS" | grep 'nothing to commit, working tree clean'
 
       - name: Run unit tests with minimum dependency versions
+        if: matrix.python-version != '3.15'
         run: |
           uv sync --python=${{ matrix.python-version }} --resolution=lowest-direct
           # Deliberately not `just unit_tests`: that recipe is `uv run pytest`,
