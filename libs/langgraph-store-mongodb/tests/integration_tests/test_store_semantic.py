@@ -137,8 +137,8 @@ def test_filters(collection: Collection) -> None:
     assert len(result_mem) == len(result_mdb) == len(products) - 1
     assert result_mdb[0].value["product"] == "pears"
 
-    # Case 3: Empty  namespace_prefix
-    namespace_prefix = ("",)
+    # Case 3: No matching namespace
+    namespace_prefix = ("missing",)
     result_mem = store_in_mem.search(namespace_prefix, query=query)
     result_mdb = store_mdb.search(namespace_prefix, query=query)
     assert len(result_mem) == len(result_mdb) == 0
