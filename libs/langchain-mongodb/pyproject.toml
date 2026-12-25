@@ -87,6 +87,8 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = [
     "error",
+    # PyPDFLoader still comes from langchain-community.
+    "ignore:`langchain-community` is being sunset and is no longer actively maintained:DeprecationWarning",
     # Ignore ResourceWarning raised by langchain standardized base classes.
     "ignore:unclosed <socket.socket:ResourceWarning",
     # Suppress pending deprecation from langchain-core loads() raised by upstream packages.
