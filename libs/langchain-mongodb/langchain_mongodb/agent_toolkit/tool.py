@@ -31,7 +31,7 @@ class _QueryMongoDBDatabaseToolInput(BaseModel):
     query: str = Field(..., description="A detailed and correct MongoDB query.")
 
 
-class QueryMongoDBDatabaseTool(BaseMongoDBDatabaseTool, BaseTool):  # type: ignore[override, override]
+class QueryMongoDBDatabaseTool(BaseMongoDBDatabaseTool, BaseTool):  # type: ignore[override]
     """Tool for querying a MongoDB database."""
 
     name: str = "mongodb_query"
@@ -57,7 +57,7 @@ class _InfoMongoDBDatabaseToolInput(BaseModel):
     )
 
 
-class InfoMongoDBDatabaseTool(BaseMongoDBDatabaseTool, BaseTool):  # type: ignore[override, override]
+class InfoMongoDBDatabaseTool(BaseMongoDBDatabaseTool, BaseTool):  # type: ignore[override]
     """Tool for getting metadata about a MongoDB database."""
 
     name: str = "mongodb_schema"
@@ -81,7 +81,7 @@ class _ListMongoDBDatabaseToolInput(BaseModel):
     tool_input: str = Field("", description="An empty string")
 
 
-class ListMongoDBDatabaseTool(BaseMongoDBDatabaseTool, BaseTool):  # type: ignore[override, override]
+class ListMongoDBDatabaseTool(BaseMongoDBDatabaseTool, BaseTool):  # type: ignore[override]
     """Tool for getting collection names."""
 
     name: str = "mongodb_list_collections"
@@ -101,7 +101,7 @@ class _QueryMongoDBCheckerToolInput(BaseModel):
     query: str = Field(..., description="A detailed and MongoDB query to be checked.")
 
 
-class QueryMongoDBCheckerTool(BaseMongoDBDatabaseTool, BaseTool):  # type: ignore[override, override]
+class QueryMongoDBCheckerTool(BaseMongoDBDatabaseTool, BaseTool):  # type: ignore[override]
     """Use an LLM to check if a query is correct.
     Adapted from https://www.patterns.app/blog/2023/01/18/crunchbot-sql-analyst-gpt/"""
 
