@@ -70,6 +70,12 @@ def _create_saver_indexes(
             collection.create_index(ttl_index, expireAfterSeconds=ttl)
 
 
+# Order of `writes_sort_key` in `langgraph.checkpoint.base`. Live execution applies a
+# super-step's writes in this order, so replaying them in any other order changes the
+# value an order-sensitive reducer such as `DeltaChannel` rebuilds.
+_WRITES_SORT = [("task_path", 1), ("task_id", 1), ("idx", 1)]
+
+
 class MongoDBSaver(BaseCheckpointSaver):
     """A checkpointer that stores StateGraph checkpoints in a MongoDB database.
 
@@ -277,7 +283,9 @@ class MongoDBSaver(BaseCheckpointSaver):
                 "checkpoint_id": doc["checkpoint_id"],
             }
             checkpoint = self.serde.loads_typed((doc["type"], doc["checkpoint"]))
-            serialized_writes = self.writes_collection.find(config_values)
+            serialized_writes = self.writes_collection.find(
+                config_values, sort=_WRITES_SORT
+            )
             pending_writes = [
                 (
                     doc["task_id"],
@@ -367,7 +375,9 @@ class MongoDBSaver(BaseCheckpointSaver):
                 "checkpoint_ns": doc["checkpoint_ns"],
                 "checkpoint_id": doc["checkpoint_id"],
             }
-            serialized_writes = self.writes_collection.find(config_values)
+            serialized_writes = self.writes_collection.find(
+                config_values, sort=_WRITES_SORT
+            )
             pending_writes = [
                 (
                     wrt["task_id"],
