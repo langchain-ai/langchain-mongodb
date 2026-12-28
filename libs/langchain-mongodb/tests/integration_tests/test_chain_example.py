@@ -122,7 +122,7 @@ def test_chain(
     prompt = ChatPromptTemplate.from_template(template)
 
     if "AZURE_OPENAI_ENDPOINT" in os.environ:
-        model: BaseChatOpenAI = AzureChatOpenAI(model="o4-mini", seed=12345)
+        model: BaseChatOpenAI = AzureChatOpenAI(model="gpt-5-mini", seed=12345)
     else:
         model = ChatOpenAI(seed=12345)
 
