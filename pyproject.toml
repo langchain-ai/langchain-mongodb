@@ -12,7 +12,8 @@ dev = [
     "autodoc-pydantic>=2.2.0",
     "pydata-sphinx-theme>=0.16.1",
     "sphinx-design>=0.6.1",
-    "sphinx>=7.4.7",
+    "sphinx>=9.2.0",
+    "docutils>=0.23.1",
     "sphinx-copybutton>=0.5.2",
     "toml>=0.10.2",
     "langchain-core>=1.4.0",
@@ -25,6 +26,10 @@ dev = [
     "myst-parser>=3.0.1",
     "ipython>=8.18.1",
 ]
+
+# Sphinx 9.2 (needed for docutils>=0.23.1) requires Python 3.13.
+[tool.uv.dependency-groups]
+dev = { requires-python = ">=3.13" }
 
 [tool.uv.sources]
 langchain-mongodb = { path = "libs/langchain-mongodb", editable = true }
