@@ -14,9 +14,13 @@ from collections.abc import Iterable
 from typing import Any
 
 from pymongo.collection import Collection
-from pymongo_search_utils import text_search_stage, vector_search_stage
+from pymongo_search_utils import vector_search_stage
 from wcmatch.glob import BRACE, GLOBSTAR, globmatch
 
+from langchain_mongodb_deepagents_vfs.backends.base import (
+    _intersect_prefixes,
+    normalize_prefix,
+)
 from langchain_mongodb_deepagents_vfs.dtypes import (
     FileInfo,
     GlobResult,
@@ -51,6 +55,22 @@ def _file_infos(paths: Iterable[str]) -> list[FileInfo]:
     return [FileInfo(path=p, is_dir=False) for p in paths]
 
 
+def _empty_grep_scope(path: str, glob: str) -> GrepResult:
+    return GrepResult(
+        error=user_message(
+            ErrorCode.E5005_GREP_EMPTY_SCOPE,
+            f"path={path!r} glob={glob!r}",
+        ),
+        matches=None,
+    )
+
+
+def _hex_prefix_bounds(prefix: str) -> tuple[str, str]:
+    """Bound a UTF-8 hex prefix with ASCII 'g', beyond all hex digits."""
+    lower = prefix.encode("utf-8").hex()
+    return lower, lower + "g"
+
+
 class SearchRouter:
     """Routes ls / glob / grep to the appropriate MongoDB query mechanism.
 
@@ -61,6 +81,7 @@ class SearchRouter:
             Detected automatically if None.
         grep_limit: Max results returned by grep.
         glob_limit: Max results returned by glob.
+        prefix: Configured S3 key prefix that all search paths must intersect.
     """
 
     def __init__(
@@ -70,11 +91,14 @@ class SearchRouter:
         atlas_available: bool | None = None,
         grep_limit: int = _DEFAULT_GREP_LIMIT,
         glob_limit: int = _DEFAULT_GLOB_LIMIT,
+        *,
+        prefix: str = "",
     ) -> None:
         self._col = collection
         self._embedder = embedder
         self._grep_limit = grep_limit
         self._glob_limit = glob_limit
+        self._prefix = normalize_prefix(prefix)
         self._atlas = atlas_available  # resolved on first use if None
 
     # ------------------------------------------------------------------
@@ -99,26 +123,18 @@ class SearchRouter:
         Raises:
             AdapterError(E5003): Query failure.
         """
-        prefix = path.strip("/")
-        if prefix:
-            prefix = prefix + "/"
-        escaped = re.escape(prefix)
-        match_stage: dict[str, Any] = (
-            {"source_path": {"$regex": f"^{escaped}"}} if prefix else {}
-        )
+        prefix = normalize_prefix(path)
+        effective_prefix = _intersect_prefixes(self._prefix, prefix)
+        if effective_prefix is None:
+            return LsResult(entries=[])
         pipeline: list[dict[str, Any]] = [
-            {"$match": match_stage},
+            {"$match": self._scope_filter(effective_prefix, "")},
             {
                 "$group": {
                     "_id": {
                         "$arrayElemAt": [
-                            {
-                                "$split": [
-                                    {"$substr": ["$source_path", len(prefix), -1]},
-                                    "/",
-                                ]
-                            },
-                            0,
+                            {"$split": ["$source_path", "/"]},
+                            prefix.count("/"),
                         ]
                     },
                     "full_paths": {"$addToSet": "$source_path"},
@@ -197,14 +213,12 @@ class SearchRouter:
             raise AdapterError(ErrorCode.E5002_GLOB_FAILED, str(exc)) from exc
 
     def _glob(self, pattern: str, path: str) -> GlobResult:
-        prefix = path.strip("/")
-        if prefix:
-            prefix = prefix + "/"
-        match_stage: dict[str, Any] = (
-            {"source_path": {"$regex": f"^{re.escape(prefix)}"}} if prefix else {}
-        )
+        prefix = normalize_prefix(path)
+        effective_prefix = _intersect_prefixes(self._prefix, prefix)
+        if effective_prefix is None:
+            return GlobResult(matches=[])
         pipeline: list[dict[str, Any]] = [
-            {"$match": match_stage},
+            {"$match": self._scope_filter(effective_prefix, "")},
             {"$group": {"_id": "$source_path"}},
             {"$sort": {"_id": 1}},
         ]
@@ -248,24 +262,18 @@ class SearchRouter:
         # deepagents' file tools pass absolute paths ("/mongodb_vfs/.."); S3 keys
         # are relative, so a leading "/" would never match. Same as _key()/glob.
         path = path.lstrip("/")
+        prefix = _intersect_prefixes(self._prefix, path)
+        if prefix is None:
+            return _empty_grep_scope(path, glob)
         try:
             if self._is_atlas_available():
-                result = self._grep_hybrid(pattern, path, glob)
+                result = self._grep_hybrid(pattern, prefix, glob)
             else:
-                result = self._grep_regex(pattern, path, glob)
-            # Only probe the scope when the search came back empty, so the hit
-            # path costs nothing extra. An unscoped grep over an empty
-            # collection genuinely searched everything, so it stays matches=[].
-            if not result.matches:
-                scope = self._scope_filter(path, glob)
-                if scope and self._col.find_one(scope, {"_id": 1}) is None:
-                    return GrepResult(
-                        error=user_message(
-                            ErrorCode.E5005_GREP_EMPTY_SCOPE,
-                            f"path={path!r} glob={glob!r}",
-                        ),
-                        matches=None,
-                    )
+                result = self._grep_regex(pattern, prefix, glob)
+            if not result.matches and (path or glob):
+                scope = self._scope_filter(prefix, glob)
+                if self._col.find_one(scope, {"_id": 1}) is None:
+                    return _empty_grep_scope(path, glob)
             return result
         except AdapterError:
             raise
@@ -286,54 +294,63 @@ class SearchRouter:
             )
             query_vector = None
 
-        pre_filter = self._scope_filter(path, glob)
+        text_query: dict[str, Any] = {"text": {"query": pattern, "path": "content"}}
+        vector_filter = None
+        if path:
+            lower, upper = _hex_prefix_bounds(path)
+            text_query = {
+                "compound": {
+                    "must": [text_query],
+                    "filter": [
+                        {
+                            "range": {
+                                "path": "source_path_hex",
+                                "gte": lower,
+                                "lt": upper,
+                            }
+                        }
+                    ],
+                }
+            }
+            vector_filter = {"source_path_hex": {"$gte": lower, "$lt": upper}}
 
+        text_stage = {
+            "$search": {"index": "fulltext_search_content_filename", **text_query}
+        }
+        scope = self._scope_filter(path, glob)
+        match_stages = [{"$match": scope}] if scope else []
         if query_vector is not None:
-            # Both branches feed the same combination step, so both need a
-            # comparable bound: $vectorSearch already caps itself via its own
-            # limit/numCandidates fields, but $search has no such built-in cap
-            # — without an explicit $limit here, the fulltext branch could
-            # rank an unbounded number of candidates before the single $limit
-            # trailing the whole $rankFusion ever gets a chance to trim it.
             top_k = self._grep_limit * 2
             vs_stage = vector_search_stage(
                 query_vector,
                 "embedding",
                 "vector_search_embedding",
                 top_k=top_k,
-                # $vectorSearch filter only supports comparison operators ($eq, $in, etc.),
-                # not $regex — apply path/glob filtering as a $match stage after the ANN search
-                filter=None,
-                oversampling_factor=5,  # numCandidates = top_k * 5 = grep_limit * 10
+                filter=vector_filter,
+                oversampling_factor=5,
             )
             pipeline: list[dict[str, Any]] = [
                 {
                     "$rankFusion": {
                         "input": {
-                            # pipelines: named object, each value is an array of stages
                             "pipelines": {
                                 "fulltext": [
-                                    {
-                                        "$search": {
-                                            "index": "fulltext_search_content_filename",
-                                            "text": {
-                                                "query": pattern,
-                                                "path": "content",
-                                            },
-                                        }
-                                    },
+                                    text_stage,
                                     {"$limit": top_k},
-                                    *([{"$match": pre_filter}] if pre_filter else []),
+                                    *match_stages,
                                 ],
-                                "vector": [
-                                    vs_stage,
-                                    *([{"$match": pre_filter}] if pre_filter else []),
-                                ],
+                                "vector": [vs_stage, *match_stages],
                             }
                         },
                         "combination": {"weights": {"fulltext": 0.5, "vector": 0.5}},
                     }
                 },
+            ]
+        else:
+            pipeline = [text_stage, *match_stages]
+
+        pipeline.extend(
+            [
                 {"$limit": self._grep_limit},
                 {
                     "$project": {
@@ -344,26 +361,7 @@ class SearchRouter:
                     }
                 },
             ]
-        else:
-            # Full-text only fallback (no vector)
-            pipeline = [
-                *text_search_stage(
-                    pattern,
-                    "content",
-                    "fulltext_search_content_filename",
-                    limit=self._grep_limit,
-                    filter=pre_filter if pre_filter else None,
-                ),
-                {
-                    "$project": {
-                        "source_path": 1,
-                        "line_start": 1,
-                        "content": 1,
-                        "_id": 0,
-                    }
-                },
-            ]
-
+        )
         docs = list(self._col.aggregate(pipeline))
         return self._dedupe_to_grep_result(docs)
 

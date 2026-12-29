@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from langchain_mongodb_deepagents_vfs.errors import AdapterError, ErrorCode
 from langchain_mongodb_deepagents_vfs.index_manager import IndexManager
 
 
@@ -58,7 +59,11 @@ class TestIndexManagerAtlasSimulated:
                 "name": "vector_search_embedding",
                 "queryable": True,
                 "status": "READY",
-                "latestDefinition": {"mappings": {"fields": {}}},
+                "latestDefinition": {
+                    "fields": [
+                        {"type": "vector", "path": "embedding", "numDimensions": 1024}
+                    ]
+                },
             },
             {
                 "name": "fulltext_search_content_filename",
@@ -67,7 +72,11 @@ class TestIndexManagerAtlasSimulated:
                 "latestDefinition": {
                     "mappings": {
                         "fields": {
-                            "filename": {"type": "string", "analyzer": "lucene.keyword"}
+                            "filename": {
+                                "type": "string",
+                                "analyzer": "lucene.keyword",
+                            },
+                            "source_path_hex": {"type": "token"},
                         }
                     }
                 },
@@ -76,6 +85,35 @@ class TestIndexManagerAtlasSimulated:
         mgr = IndexManager(col)
         mgr.ensure_indexes()
         col.create_search_index.assert_not_called()
+        col.update_search_index.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("definition", "detail"),
+        [
+            (
+                {
+                    "fields": [
+                        {"type": "vector", "path": "embedding", "numDimensions": 768}
+                    ]
+                },
+                "uses 768 dimensions",
+            ),
+            ({}, "has no verifiable embedding dimensions"),
+        ],
+    )
+    def test_existing_vector_index_must_match_dimensions(self, definition, detail):
+        col = self._atlas_collection()
+        col.list_search_indexes.return_value = [
+            {"name": "vector_search_embedding", "latestDefinition": definition}
+        ]
+
+        with pytest.raises(AdapterError, match=detail) as exc:
+            IndexManager(col, embedding_dimensions=1024).ensure_indexes()
+
+        assert exc.value.code == ErrorCode.E1004_INDEX_PROVISION_FAILED
+        col.list_search_indexes.assert_called_with(name="vector_search_embedding")
+        col.create_search_index.assert_not_called()
+        col.update_search_index.assert_not_called()
 
     def test_wait_until_queryable_returns_true_when_ready(self):
         col = self._atlas_collection()

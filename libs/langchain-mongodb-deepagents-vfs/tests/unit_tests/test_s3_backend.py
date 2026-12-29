@@ -473,6 +473,23 @@ class TestS3BackendListKeys:
                 keys = [k for k, _ in backend.list_keys(prefix=prefix)]
                 assert keys == ["docs/a.txt"]
 
+    def test_list_keys_intersects_configured_prefix(self, aws_credentials):
+        with mock_aws():
+            client = boto3.client("s3", region_name="us-east-1")
+            client.create_bucket(Bucket="test-bkt")
+            for key in ("teams/eng/a.txt", "teams/eng/docs/b.txt", "teams/eng2/c.txt"):
+                client.put_object(Bucket="test-bkt", Key=key, Body=b"text")
+            backend = S3Backend(bucket_name="test-bkt", prefix="teams/eng")
+            for path in ("", "teams", "teams/eng"):
+                assert {key for key, _ in backend.list_keys(path)} == {
+                    "teams/eng/a.txt",
+                    "teams/eng/docs/b.txt",
+                }
+            assert [key for key, _ in backend.list_keys("teams/eng/docs")] == [
+                "teams/eng/docs/b.txt"
+            ]
+            assert list(backend.list_keys("teams/eng2")) == []
+
     def test_list_keys_includes_etag(self, aws_credentials):
         with mock_aws():
             client = boto3.client("s3", region_name="us-east-1")

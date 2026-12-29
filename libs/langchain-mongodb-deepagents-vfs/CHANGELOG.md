@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `MongoFilesystemBackend` scopes indexed searches to the configured S3 bucket
+  and prefix. On upgrade it rebuilds the index in a per-bucket collection; the
+  legacy `demo_chunks` collection is left untouched.
+
 - `MongoFilesystemBackend.grep()` now reports an empty search scope. When
   `path` and/or `glob` select no indexed files, it returns
   `GrepResult(error="[E5005] ...", matches=None)` instead of

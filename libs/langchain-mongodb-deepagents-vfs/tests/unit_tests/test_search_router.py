@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from langchain_mongodb_deepagents_vfs.dtypes import GlobResult, GrepResult, LsResult
+from langchain_mongodb_deepagents_vfs.errors import AdapterError, ErrorCode
 from langchain_mongodb_deepagents_vfs.search import SearchRouter
 
 
@@ -257,20 +258,12 @@ class TestSearchRouterGrep:
 
 @pytest.mark.unit
 class TestGrepHybridPipelineShape:
-    """The $rankFusion pipeline's two branches must be bounded the same way.
+    """Check candidate bounds and search-engine prefilters in Atlas pipelines."""
 
-    vector_search_stage() already caps the vector branch via the
-    $vectorSearch stage's own numCandidates/limit fields. The fulltext
-    branch is hand-built rather than going through the text_search_stage()
-    helper this same module already uses for the no-vector fallback, and
-    without its own $limit it can rank an unbounded candidate set before
-    the single $limit trailing the whole $rankFusion ever trims it.
-    """
-
-    def _captured_pipeline(self, mock_embedder, **grep_kwargs):
+    def _captured_pipeline(self, mock_embedder, *, prefix="", **grep_kwargs):
         col = MagicMock()
         col.aggregate.return_value = []
-        router = SearchRouter(col, mock_embedder, atlas_available=True)
+        router = SearchRouter(col, mock_embedder, atlas_available=True, prefix=prefix)
         router.grep("query", **grep_kwargs)
         (pipeline,), _ = col.aggregate.call_args
         return pipeline
@@ -286,6 +279,30 @@ class TestGrepHybridPipelineShape:
         vector_top_k = stages["vector"][0]["$vectorSearch"]["limit"]
         fulltext_limit = next(s["$limit"] for s in stages["fulltext"] if "$limit" in s)
         assert fulltext_limit == vector_top_k
+
+    @pytest.mark.parametrize("with_vector", [True, False])
+    def test_atlas_prefilters_effective_path_before_candidate_limits(
+        self, mock_embedder, with_vector
+    ):
+        if not with_vector:
+            mock_embedder.embed_batch.side_effect = AdapterError(
+                ErrorCode.E4001_EMBEDDING_API_FAILED, "test fallback"
+            )
+        path = "projects/[資料]./docs/read"
+        lower = path.encode("utf-8").hex()
+        pipeline = self._captured_pipeline(
+            mock_embedder, prefix="projects/[資料]./", path="/" + path
+        )
+        fulltext = pipeline
+        if with_vector:
+            branches = pipeline[0]["$rankFusion"]["input"]["pipelines"]
+            fulltext = branches["fulltext"]
+            assert branches["vector"][0]["$vectorSearch"]["filter"] == {
+                "source_path_hex": {"$gte": lower, "$lt": lower + "g"}
+            }
+        assert fulltext[0]["$search"]["compound"]["filter"] == [
+            {"range": {"path": "source_path_hex", "gte": lower, "lt": lower + "g"}}
+        ]
 
 
 @pytest.mark.unit

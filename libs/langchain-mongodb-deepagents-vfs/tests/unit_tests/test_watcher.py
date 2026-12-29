@@ -171,7 +171,13 @@ class TestPollingWatcher:
 @pytest.mark.unit
 class TestSQSWatcherMessageParsing:
     def _make_sqs_watcher(
-        self, mongo_collection, mock_embedder, chunker, sqs_client=None, prefix=""
+        self,
+        mongo_collection,
+        mock_embedder,
+        chunker,
+        sqs_client=None,
+        prefix="",
+        bucket_name=None,
     ):
         store = MagicMock()
         store.read.return_value = b"file content"
@@ -187,6 +193,7 @@ class TestSQSWatcherMessageParsing:
             # region, and fail on CI with NoRegionError.
             region_name="us-east-1",
             prefix=prefix,
+            bucket_name=bucket_name,
         )
         if sqs_client:
             watcher._sqs = sqs_client
@@ -309,3 +316,29 @@ class TestSQSWatcherMessageParsing:
         )
         watcher._process_message(body)
         assert created_keys == ["docs/a.txt"]
+
+    def test_event_bucket_and_decoded_key_must_match_scope(
+        self, mongo_collection, mock_embedder, chunker
+    ):
+        watcher, _ = self._make_sqs_watcher(
+            mongo_collection,
+            mock_embedder,
+            chunker,
+            prefix="team docs/",
+            bucket_name="test-bucket",
+        )
+        watcher.on_deleted = MagicMock()
+        records = [
+            {
+                "eventName": "ObjectRemoved:Delete",
+                "s3": {"bucket": {"name": bucket}, "object": {"key": key}},
+            }
+            for bucket, key in (
+                ("test-bucket", "team+docs%2Fa%2Bb.txt"),
+                ("another-bucket", "team+docs%2Fa%2Bb.txt"),
+                ("test-bucket", "team+docs2%2Fa.txt"),
+                (None, "team+docs%2Fa.txt"),
+            )
+        ]
+        watcher._process_message(json.dumps({"Records": records}))
+        watcher.on_deleted.assert_called_once_with("team docs/a+b.txt")

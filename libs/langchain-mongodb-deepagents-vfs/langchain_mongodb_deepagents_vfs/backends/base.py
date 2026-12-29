@@ -37,6 +37,15 @@ def normalize_prefix(prefix: str) -> str:
     return stripped + "/" if stripped else ""
 
 
+def _intersect_prefixes(scope: str, requested: str) -> str | None:
+    """Return the narrower literal prefix, or None if the prefixes do not overlap."""
+    if requested.startswith(scope):
+        return requested
+    if scope.startswith(requested):
+        return scope
+    return None
+
+
 class ObjectStoreBackend(ABC):
     """Filesystem-like interface over an arbitrary object store."""
 

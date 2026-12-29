@@ -18,6 +18,7 @@ import json
 import logging
 import threading
 from typing import Any
+from urllib.parse import unquote_plus
 
 import boto3
 from botocore.exceptions import ClientError
@@ -55,6 +56,7 @@ class SQSWatcher(S3Watcher):
         prefix: Only ingest keys under this S3 prefix. Events for keys outside
             it are discarded, so a queue subscribed to a whole shared bucket
             cannot pull out-of-scope objects into the search index.
+        bucket_name: If set, consume events only from this S3 bucket.
     """
 
     def __init__(
@@ -68,8 +70,10 @@ class SQSWatcher(S3Watcher):
         visibility_timeout: int = _VISIBILITY_TIMEOUT,
         endpoint_url: str | None = None,
         prefix: str = "",
+        bucket_name: str | None = None,
     ) -> None:
         super().__init__(store, chunker, embedder, collection)
+        self._bucket_name = bucket_name
         self._queue_url = queue_url
         self._prefix = normalize_prefix(prefix)
         self._visibility_timeout = visibility_timeout
@@ -159,10 +163,16 @@ class SQSWatcher(S3Watcher):
         for record in records:
             event_name: str = record.get("eventName", "")
             try:
-                key = record["s3"]["object"]["key"]
-            except KeyError:
+                s3 = record["s3"]
+                if (
+                    self._bucket_name is not None
+                    and s3.get("bucket", {}).get("name") != self._bucket_name
+                ):
+                    continue
+                key = unquote_plus(s3["object"]["key"], errors="strict")
+            except (KeyError, UnicodeDecodeError):
                 logger.warning(
-                    "SQSWatcher: missing s3.object.key in record: %s", record
+                    "SQSWatcher: missing or invalid s3.object.key in record: %s", record
                 )
                 continue
 
