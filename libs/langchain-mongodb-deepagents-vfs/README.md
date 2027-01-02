@@ -243,20 +243,16 @@ Index provisioning, initial sync and watcher startup all run in a background
 thread, so their failures cannot be raised from the constructor. They are
 recorded instead.
 
-A search call returning guarantees the index and sync stages have finished —
-the readiness gate is released between the sync and the watcher start, so
-those two entries are always present by then. A watcher-start failure is
-recorded a moment later and can be missed by a check made immediately after
-the first search.
+Call `wait_for_sync()` to get the initial sync report without running a search.
+It raises `AdapterError` if index provisioning or the sync failed outright.
+Until the sync finishes, `initial_sync_report` can still be `None`.
+
+Like search calls, `wait_for_sync()` does not wait for the watcher to start.
+A watcher startup failure may appear in `init_errors` later.
 
 ```python
-backend.grep("anything")          # blocks until initialization finishes
-
-if backend.init_errors:
-    print(backend.init_errors)    # e.g. ["3 of 50 objects failed to index"]
-
-report = backend.initial_sync_report   # None if the sync raised outright
-if report and report.failed:
+report = backend.wait_for_sync()
+if report.failed:
     print(f"{report.failed} of {report.seen} objects are not searchable")
 ```
 

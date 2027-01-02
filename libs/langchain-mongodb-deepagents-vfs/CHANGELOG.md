@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added `MongoFilesystemBackend.wait_for_sync()` to retrieve the initial sync
+  report without running a search. See [#464](https://github.com/langchain-ai/langchain-mongodb/issues/464).
 - `MongoFilesystemBackend.grep()` now reports an empty search scope. When
   `path` and/or `glob` select no indexed files, it returns
   `GrepResult(error="[E5005] ...", matches=None)` instead of

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import threading
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from langchain_mongodb_deepagents_vfs.backend import MongoFilesystemBackend
 from langchain_mongodb_deepagents_vfs.dtypes import SyncReport
+from langchain_mongodb_deepagents_vfs.errors import AdapterError, ErrorCode
 
 
 def _backend_with_stubs(
@@ -68,6 +69,45 @@ class TestBackgroundInitReporting:
         assert backend.initial_sync_report is not None
         assert backend.initial_sync_report.failed == 0
         assert backend._ready.is_set()
+
+
+@pytest.mark.unit
+class TestWaitForSync:
+    def test_waits_for_report_without_searching(self):
+        backend = _backend_with_stubs()
+        # Complete initialization only when the caller reaches the readiness gate.
+        with patch.object(backend._ready, "wait", side_effect=backend._background_init):
+            report = backend.wait_for_sync()
+
+        assert report is backend.initial_sync_report
+        assert report == SyncReport(seen=1, processed=1)
+        assert backend.wait_for_sync() is report
+        backend._sync.run.assert_called_once()
+        assert not backend._search.mock_calls
+
+    def test_partial_sync_returns_failure_counts(self):
+        backend = _backend_with_stubs()
+        backend._sync.run.return_value = SyncReport(
+            seen=3, processed=1, skipped=1, failed=1
+        )
+        backend._background_init()
+
+        assert backend.wait_for_sync() == backend._sync.run.return_value
+
+    @pytest.mark.parametrize(
+        ("failure", "code"),
+        [
+            ("index_provision_error", ErrorCode.E1004_INDEX_PROVISION_FAILED),
+            ("initial_sync_error", ErrorCode.E1005_INITIAL_SYNC_FAILED),
+        ],
+    )
+    def test_fatal_init_failure_raises(self, failure, code):
+        backend = _backend_with_stubs(**{failure: RuntimeError("unavailable")})
+        backend._background_init()
+
+        with pytest.raises(AdapterError) as exc:
+            backend.wait_for_sync()
+        assert exc.value.code == code
 
 
 @pytest.mark.unit
